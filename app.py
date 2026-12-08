@@ -70,31 +70,41 @@ def obtener_clima_open_meteo(lat: float, lon: float, dias_siembra: int) -> tuple
     }
     return resumen, df_dias
 
-def detectar_modelo_activo_groq(client: Groq) -> str:
-    """Consulta la API de Groq y selecciona dinámicamente un modelo LLM activo."""
+def detectar_modelos_chat_groq(client: Groq) -> list[str]:
+    """Consulta la API de Groq y devuelve una lista ordenada de modelos LLM de chat activos."""
     modelos_disponibles = client.models.list().data
-    # Filtrar modelos activos descartando modelos exclusivos de audio (whisper) o moderación (guard)
+
+    # Solo conservar familias de modelos de texto/chat (descarta whisper, orpheus/tts, guard, etc.)
+    familias_chat = ("llama", "qwen", "gemma", "deepseek", "mixtral", "gpt-oss")
+    excluidos = ("whisper", "guard", "orpheus", "tts", "playai", "distil")
+
     candidatos = [
         m.id
         for m in modelos_disponibles
         if getattr(m, "active", True)
-        and "whisper" not in m.id.lower()
-        and "guard" not in m.id.lower()
+        and any(fam in m.id.lower() for fam in familias_chat)
+        and not any(exc in m.id.lower() for exc in excluidos)
     ]
+
     if not candidatos:
         raise RuntimeError("No se encontraron modelos de texto activos en tu cuenta de Groq.")
 
-    # Priorizar modelos de propósito general de alta capacidad si están activos
-    preferidos = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"]
-    for pref in preferidos:
-        if pref in candidatos:
-            return pref
-    return candidatos[0]
+    # Ordenar priorizando modelos de propósito general de alta calidad
+    preferidos = [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "qwen/qwen3-32b",
+    ]
+    ordenados = [p for p in preferidos if p in candidatos]
+    resto = [c for c in candidatos if c not in ordenados]
+    return ordenados + resto
 
 def generar_recomendaciones_groq(api_key: str, datos_eval: dict) -> tuple[str, str]:
     """Genera recomendaciones estratégicas y de impacto social usando el modelo activo."""
     client = Groq(api_key=api_key)
-    modelo_activo = detectar_modelo_activo_groq(client)
+    modelos_candidatos = detectar_modelos_chat_groq(client)
 
     prompt = f"""
     Eres un asesor experto en sanidad vegetal, economía agrícola y desarrollo rural en Sinaloa, México.
@@ -115,17 +125,24 @@ def generar_recomendaciones_groq(api_key: str, datos_eval: dict) -> tuple[str, s
     2. **Impacto Social, Económico y Ambiental:** Cómo esta alerta temprana protege el ingreso de los productores sinaloenses, reduce aplicaciones innecesarias de insecticidas de amplio espectro, cuida a los polinizadores y fortalece la seguridad alimentaria regional.
     """
 
-    chat_completion = client.chat.completions.create(
-        messages=[
-            {"role": "system", "content": "Responde de forma técnica, clara y orientada a la toma de decisiones."},
-            {"role": "user", "content": prompt},
-        ],
-        model=modelo_activo,
-        temperature=0.3,
-        max_tokens=900,
-    )
-    return modelo_activo, chat_completion.choices[0].message.content
+    ultimo_error = None
+    for modelo_activo in modelos_candidatos:
+        try:
+            chat_completion = client.chat.completions.create(
+                messages=[
+                    {"role": "system", "content": "Responde de forma técnica, clara y orientada a la toma de decisiones."},
+                    {"role": "user", "content": prompt},
+                ],
+                model=modelo_activo,
+                temperature=0.3,
+                max_tokens=900,
+            )
+            return modelo_activo, chat_completion.choices[0].message.content
+        except Exception as e:
+            ultimo_error = e
+            continue
 
+    raise RuntimeError(f"Ningún modelo candidato pudo responder. Último error: {ultimo_error}")
 # 3. BARRA LATERAL (CONTROLES DEL USUARIO)
 # ==============================================================================
 st.sidebar.header("⚙️ Parámetros de Evaluación")
