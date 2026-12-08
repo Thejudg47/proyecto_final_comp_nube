@@ -48,7 +48,7 @@ def obtener_clima_open_meteo(lat: float, lon: float, dias_siembra: int) -> tuple
 
     df_dias = pd.DataFrame({
         "Fecha": pd.to_datetime(diario["time"]),
-        "TMAX": np.array(diario["temperatura_2m_max"], dtype=float),
+        "TMAX": np.array(diario["temperature_2m_max"], dtype=float),
         "TMIN": np.array(diario["temperature_2m_min"], dtype=float),
         "PRECIP": np.array(diario["precipitation_sum"], dtype=float),
     })
